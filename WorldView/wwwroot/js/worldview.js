@@ -1,7 +1,7 @@
 ﻿// WorldView globe engine: CesiumJS + keyless public feeds
 const Cz = window.Cesium;
 const SETTINGS_KEY = 'wv-settings';
-const LAYERS = ['flights', 'military', 'trains', 'ov', 'air', 'satellites', 'telescopes', 'quakes', 'fires', 'launches', 'radio', 'cameras', 'plants', 'museums', 'airports'];
+const LAYERS = ['flights', 'military', 'trains', 'ov', 'air', 'satellites', 'telescopes', 'quakes', 'fires', 'launches', 'radio', 'cameras', 'plants', 'museums', 'airports', 'cables'];
 const ORBITERS = ['satellites', 'telescopes'];
 const TEL_COLOR = '#00e5ff';
 // Earth-orbiting space telescopes (NORAD id, name)
@@ -24,7 +24,7 @@ const OV_ICONS = { bus: ['bus', OV_COLOR], tram: ['tram', '#ff6b5a'], metro: ['m
 const FT = 0.3048, R_EARTH = 6371000;
 const FEED_URL = 'https://flights.sinnema.ch'; // netcup VPS, see fetcher/README.md
 const STATIC_URL = 'data'; // heavy datasets built on the PC (tools/build-*.mjs), shipped with the app
-const DETECT_COLORS = { flights: '#3fd0ff', military: '#ffb020', trains: TRAIN_COLOR, ov: OV_COLOR, air: '#50f0e6', satellites: '#ffffff', quakes: '#ff5050', fires: '#ff7a1a', launches: '#c080ff', radio: '#ff4fd8', cameras: '#ff3b3b', telescopes: '#00e5ff', plants: '#ffd23f', museums: '#ff8fa3', airports: '#c8d2ff' };
+const DETECT_COLORS = { flights: '#3fd0ff', military: '#ffb020', trains: TRAIN_COLOR, ov: OV_COLOR, air: '#50f0e6', satellites: '#ffffff', quakes: '#ff5050', fires: '#ff7a1a', launches: '#c080ff', radio: '#ff4fd8', cameras: '#ff3b3b', telescopes: '#00e5ff', plants: '#ffd23f', museums: '#ff8fa3', airports: '#c8d2ff', cables: '#2ee6c8' };
 // Translations (same cache-busting version as this module)
 const { LANGS, LOCALES, pickLang, t, strings } = await import(`./i18n.js${new URL(import.meta.url).search}`);
 const tr = (key, params) => t(S.lang, key, params);
@@ -45,7 +45,7 @@ const CITIES = {
 let viewer = null, dotnet = null, sat = null;
 const S = { layers: {}, style: 'normal', basemap: 'esri', ionToken: '', hud: true, detect: false, daynight: true, nightLight: 60, borders: false, regions: true, cities: true, zoom: {}, cockpit: false };
 // Per layer: zoom/follow on click
-const ZOOM_DEFAULT = { cities: false, flights: false, military: false, trains: false, ov: false, air: false, satellites: false, telescopes: false, quakes: false, fires: false, launches: false, radio: false, cameras: false, plants: false, museums: false, airports: false };
+const ZOOM_DEFAULT = { cities: false, flights: false, military: false, trains: false, ov: false, air: false, satellites: false, telescopes: false, quakes: false, fires: false, launches: false, radio: false, cameras: false, plants: false, museums: false, airports: false, cables: false };
 const NIGHT_URL = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png';
 let nightLayer = null;
 // Night brightness 0..100 → city-lights blend 0.8..0.05 (60 ≈ 0.35)
@@ -820,7 +820,10 @@ export async function init(containerId, ref) {
             if (!hoverPos) return;
             const { x, y } = hoverPos;
             let on = (S.detect ? orbNameHits.concat(detectHits) : []).concat(labelHits).some(([hx, hy, w, h]) => x >= hx && x <= hx + w && y >= hy && y <= hy + h);
-            if (!on) { const id = scene.pick(hoverPos)?.id; on = !!(id?.wv || id?.city || id?.country || id?.region); }
+            let id = null;
+            if (!on || S.layers.cables) { id = pickNear(hoverPos)?.id; on ||= !!(id?.wv || id?.city || id?.country || id?.region); }
+            cableHover(id, hoverPos);
+            hoverLight(id?.wv ?? null);
             scene.canvas.style.cursor = on ? 'pointer' : '';
         }, 80);
     }, Cz.ScreenSpaceEventType.MOUSE_MOVE);
@@ -835,7 +838,7 @@ export async function init(containerId, ref) {
         if (hit?.city) { selectCity(hit.city); return; }
         if (hit?.country) { selectCountry(hit.country); return; }
         if (hit?.region) { selectRegion(hit.region); return; }
-        const p = scene.pick(e.position);
+        const p = pickNear(e.position);
         if (p?.id?.wv) select(p.id.wv.layer, p.id.wv.key, true);
         else if (p?.id?.city) selectCity(p.id.city);
         else if (p?.id?.country) selectCountry(p.id.country);
@@ -911,7 +914,7 @@ function checkGpu() {
 }
 
 // ---------- layers ----------
-const LOADERS = { flights: loadFlights, military: loadMilitary, trains: loadTrains, ov: loadOv, air: loadAir, satellites: loadSatellites, telescopes: loadTelescopes, quakes: loadQuakes, fires: loadFires, launches: loadLaunches, radio: loadRadio, cameras: loadCameras, plants: loadPlants, museums: loadMuseums, airports: loadAirports };
+const LOADERS = { flights: loadFlights, military: loadMilitary, trains: loadTrains, ov: loadOv, air: loadAir, satellites: loadSatellites, telescopes: loadTelescopes, quakes: loadQuakes, fires: loadFires, launches: loadLaunches, radio: loadRadio, cameras: loadCameras, plants: loadPlants, museums: loadMuseums, airports: loadAirports, cables: loadCables };
 
 export function setLayer(name, on) { applyLayer(name, on, false); }
 function applyLayer(name, on, fromEngine) {
@@ -921,6 +924,7 @@ function applyLayer(name, on, fromEngine) {
     if (name === 'telescopes') { telLabels.show = telOrbits.show = on; if (l2Lines) l2Lines.show = on; }
     if (name === 'satellites' && !on) drawIssOrbit(); // removes the ISS orbit
     if (name === 'radio' && !on) radioStop();
+    if (name === 'cables') showCables();
     if (on) startLayer(name); else stopLayer(name);
     if (!on && selected?.layer === name) clearSelection();
     if (fromEngine) notify('OnLayerChanged', name, on);
@@ -1229,16 +1233,22 @@ function airPos(r, td) {
 }
 // Google 3D tiles: the ground lies at its real height above the ellipsoid (Heathrow ≈ 72 m); aircraft on the ground are put on it,
 // low ones never under it (else a tilted camera shows them metres beside their runway). Height sampled per aircraft, refreshed after 5 s or 200 m
+// Sampling is costly (a ray through the loaded tiles): only zoomed in (far away the offset is invisible), at most GH_PER_TICK per 250 ms tick,
+// and a miss (tile not loaded yet) also waits 5 s; before this every miss was retried each frame and made zooming slow
+const GH_MAX_CAM = 1.5e5, GH_PER_TICK = 20;
+let ghBudget = GH_PER_TICK;
 function shownAlt(r, la, lo, al) {
     const ground = onGround(r);
-    if (!googleTiles?.getHeight || (!ground && al > 3000)) return al;
+    if (!googleTiles?.getHeight || (!ground && al > 3000) || camHeight() > GH_MAX_CAM) return al;
     const now = Date.now(), g = r.gh;
-    if (!g || now - g.t > 5000 || Math.abs(g.la - la) + Math.abs(g.lo - lo) > 0.002) {
+    if ((!g || now - g.t > 5000 || Math.abs(g.la - la) + Math.abs(g.lo - lo) > 0.002) && ghBudget > 0) {
+        ghBudget--;
         const h = googleTiles.getHeight(Cz.Cartographic.fromDegrees(lo, la), viewer.scene);
-        if (Number.isFinite(h)) r.gh = { t: now, la, lo, h };
-        else if (!g) return al;
+        r.gh = { t: now, la, lo, h: Number.isFinite(h) ? h : g?.h ?? null };
     }
-    return ground ? r.gh.h : Math.max(al, r.gh.h);
+    const h = r.gh?.h;
+    if (h == null) return al;
+    return ground ? h : Math.max(al, h);
 }
 const airCartesian = (r, la, lo, al) => Cz.Cartesian3.fromDegrees(lo, la, shownAlt(r, la, lo, al));
 function posAt(r, now) {
@@ -1612,11 +1622,12 @@ function updateTzLabels() {
 
 // Decode { s, l: delta-encoded lines } into one batched primitive (single draw call)
 // maxStep (degrees): densify long segments so straight chords follow the curvature
-function linePrimitive(data, color, width, maxStep = 0) {
+// ids: optional pick id per row (click selects the line)
+function linePrimitive(data, color, width, maxStep = 0, ids = null) {
     const s = data.s || 100, rows = data.l || data;
     const attr = Cz.ColorGeometryInstanceAttribute.fromColor(color);
     const instances = [];
-    for (const d of rows) {
+    for (const [j, d] of rows.entries()) {
         const flat = []; let x = 0, y = 0, px = null, py = null;
         for (let i = 0; i < d.length; i += 2) {
             x += d[i]; y += d[i + 1];
@@ -1633,7 +1644,7 @@ function linePrimitive(data, color, width, maxStep = 0) {
         instances.push(new Cz.GeometryInstance({
             // iOS: 1 px GL lines (wide polylines need ~8× the memory)
             geometry: LITE ? new Cz.SimplePolylineGeometry({ positions, arcType: Cz.ArcType.NONE }) : new Cz.PolylineGeometry({ positions, width, arcType: Cz.ArcType.NONE }),
-            attributes: { color: attr }
+            attributes: { color: attr }, id: ids?.[j]
         }));
     }
     const appearance = LITE ? new Cz.PerInstanceColorAppearance({ flat: true, translucent: true }) : new Cz.PolylineColorAppearance({ translucent: true });
@@ -2462,6 +2473,128 @@ function addBillboard(layer, r, img, scale) {
     r.bb = coll[layer].add({ position: r.pos, image: img, scale, disableDepthTestDistance: 1.5e6, scaleByDistance: new Cz.NearFarScalar(1e3, 1.0, 8e6, 0.4), id: { wv: { layer, key: r.key } } });
     store[layer].set(r.key, r);
 }
+// ---------- communication cables (OpenStreetMap via the fetcher, monthly) ----------
+// cables.json: { s, c: [[way id, name, operator, sea(1/0), km, [dx, dy, ...], {extra tags}]] }; sea cables and land routes as two static line sets,
+// a click (or its detection label) selects the cable: all ways with the same name light up; hover shows a short tooltip
+const CABLE_COLORS = { sea: '#2ee6c8', land: '#9fe36b' };
+const CABLE_LAND_FAR = 3e6; // land routes (many, mostly local) only when zoomed in
+// Object near the mouse. Google 3D: the tiles themselves are picked first (cables are draped on them), so look under them too
+function pickNear(pos) {
+    const p = viewer.scene.pick(pos, PICK_PX, PICK_PX);
+    if (!googleTiles || p?.id?.wv || p?.id?.city || p?.id?.country || p?.id?.region) return p;
+    return viewer.scene.drillPick(pos, 4, PICK_PX, PICK_PX).find(x => x?.id?.wv) ?? p;
+}
+const PICK_PX = 25; // pick window (px) for hover and click: near an object is enough (Cesium's default 3 px made thin lines hard to hit)
+let cableSets = [], cableHi = null;
+async function loadCables() {
+    if (store.cables.size) { report('cables', 'st.cables'); return 0; }
+    const d = await tryJson(`${FEED_URL}/cables.json`, 60000);
+    if (!d?.c) { report('cables', 'st.sourceDown'); return 600000; }
+    const sets = { sea: { s: d.s, l: [], ids: [] }, land: { s: d.s, l: [], ids: [] } }, groups = new Map();
+    for (const [id, name, op, sea, km, dl, x0] of d.c) {
+        const key = 'w' + id, set = sets[sea ? 'sea' : 'land'];
+        set.l.push(dl); set.ids.push({ wv: { layer: 'cables', key } });
+        // Middle vertex: detection box, selection ring and "zoom to"
+        let x = 0, y = 0;
+        const half = (dl.length >> 2) * 2;
+        for (let i = 0; i <= half; i += 2) { x += dl[i]; y += dl[i + 1]; }
+        const r = { key, id, lon: x / d.s, lat: y / d.s, dl, s: d.s, sea: !!sea, op, km, x: x0 || {}, group: cableGroup(name) || key, label: name || tr(sea ? 'v.seaCable' : 'v.landCable') };
+        r.pos = Cz.Cartesian3.fromDegrees(r.lon, r.lat, 0);
+        store.cables.set(key, r);
+        if (!groups.has(r.group)) groups.set(r.group, []);
+        groups.get(r.group).push(r);
+    }
+    // Per cable (all ways with its name): facts merged (first value wins), total length; one detection label on its first way
+    for (const ways of groups.values()) {
+        const x = Object.assign({}, ...ways.map(w => w.x).reverse()), op = ways.find(w => w.op)?.op || '', km = ways.reduce((a, w) => a + (w.km || 0), 0);
+        ways.forEach((w, i) => { w.det = i === 0 && w.group !== w.key; cableInfo(w, x, op, km, ways.length); });
+    }
+    // 0.5° steps: long straight sea segments follow the globe instead of cutting through it
+    cableSets = ['sea', 'land'].map(k => viewer.scene.primitives.add(cableLines(sets[k], Cz.Color.fromCssColorString(CABLE_COLORS[k]).withAlpha(k === 'sea' ? 0.85 : 0.7), k === 'sea' ? 2.5 : 1.8, sets[k].ids)));
+    showCables();
+    report('cables', 'st.cables');
+    return 0;
+}
+// One cable system from its segment names: "Atlantic Crossing 1 (AC1) Seg.A", "…(AC1)Seg. C" and "Atlantic Crossing 1" → "atlantic crossing 1"
+const cableGroup = name => (name || '').replace(/\s*-?\s*\(?\b(seg(ment)?|section|branch|tronçon)\.?\s*[\w.]{0,4}\)?\s*$/i, '').replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
+// Info box rows of one way from the facts of its whole cable; Wikipedia via the wikipedia (English) or wikidata tag
+const CABLE_LOC = { underground: 'v.underground', overhead: 'v.overhead', underwater: 'v.underwater' };
+function cableInfo(r, x, op, km, parts) {
+    const kind = () => [tr(r.sea ? 'v.seaCable' : 'v.landCable'), CABLE_LOC[x.loc] && !(r.sea && x.loc === 'underwater') ? tr(CABLE_LOC[x.loc]) : ''].filter(Boolean).join(' · ');
+    const medium = () => ({ fibre: tr('v.fibre'), fiber: tr('v.fibre'), copper: tr('v.copper') })[x.med] || x.med;
+    const info = [['cableKind', kind], ['operator', op || '—']];
+    if (x.own && x.own !== op) info.push(['owner', x.own]);
+    if (x.med) info.push(['medium', medium]);
+    if (x.cap) info.push(['dataCapacity', x.cap]);
+    if (x.n) info.push(['cableCount', x.n]);
+    if (x.ref) info.push(['cableRef', x.ref]);
+    if (x.since) info.push(['commissioned', x.since]);
+    info.push(['length', () => km ? `${km.toLocaleString(loc())} km${parts > 1 ? ` (${tr('v.parts', { n: parts })})` : ''}` : '—']);
+    if (x.desc) info.push(['description', x.desc]);
+    if (x.web) info.push(['website', x.web]);
+    info.push(['osm', `https://www.openstreetmap.org/way/${r.id}`]);
+    r.info = info;
+    const wp = /^en:(.+)$/.exec(x.wp || '')?.[1];
+    if (wp) r.wikiTitle = wp;
+    else if (/^Q\d+$/.test(x.wd || '')) r.qid = x.wd;
+}
+// Object under (near) the mouse lights up, so you know what a click will select: a cable with all its parts, a dot or icon larger
+let hoverWv = null, hoverLines = null, hoverUndo = null;
+function hoverLight(wv) {
+    if (wv?.layer === hoverWv?.layer && wv?.key === hoverWv?.key) return;
+    try { hoverUndo?.(); } catch { } // object may be gone (layer refreshed)
+    hoverUndo = null;
+    if (hoverLines) { viewer.scene.primitives.remove(hoverLines); hoverLines = null; }
+    hoverWv = wv;
+    const r = wv ? store[wv.layer]?.get(wv.key) : null;
+    if (!r) return;
+    if (wv.layer === 'cables') {
+        if (selected?.layer === 'cables' && store.cables.get(selected.key)?.group === r.group) return; // already lit as the selection
+        const ways = [...store.cables.values()].filter(c => c.group === r.group);
+        hoverLines = viewer.scene.primitives.add(cableLines({ s: r.s, l: ways.map(c => c.dl) }, Cz.Color.WHITE.withAlpha(0.6), 4, ways.map(c => ({ wv: { layer: 'cables', key: c.key } }))));
+    } else if (r.pt) {
+        const px = r.pt.pixelSize; r.pt.pixelSize = px * 1.8; hoverUndo = () => { r.pt.pixelSize = px; };
+    } else if (r.bb) {
+        const sc = r.bb.scale; r.bb.scale = sc * 1.5; hoverUndo = () => { r.bb.scale = sc; };
+    }
+}
+// Hover over a cable: name, kind and operator next to the mouse
+let cableTip = null;
+function cableHover(id, pos) {
+    const r = id?.wv?.layer === 'cables' ? store.cables.get(id.wv.key) : null;
+    if (!r) { if (cableTip) cableTip.style.display = 'none'; return; }
+    cableTip ??= Object.assign(document.body.appendChild(document.createElement('div')), { className: 'cable-tip' });
+    cableTip.textContent = [r.label, r.info[0][1](), r.op].filter(Boolean).join(' · ');
+    const c = viewer.scene.canvas.getBoundingClientRect();
+    Object.assign(cableTip.style, { display: 'block', left: `${c.left + pos.x + 14}px`, top: `${c.top + pos.y + 14}px` });
+}
+// Cable lines draped on the surface (globe and Google 3D tiles alike): plain lines at height 0 sank under the 3D tiles' sea surface,
+// so pieces vanished and came back with each level of detail. Great-circle segments, so sparse OSM ways curve with the globe. iOS: plain lines
+function cableLines(data, color, width, ids = null) {
+    if (LITE) return linePrimitive(data, color, width, 0.5, ids);
+    const instances = [], attr = Cz.ColorGeometryInstanceAttribute.fromColor(color);
+    for (const [j, d] of data.l.entries()) {
+        const flat = []; let x = 0, y = 0;
+        for (let i = 0; i + 1 < d.length; i += 2) { x += d[i]; y += d[i + 1]; flat.push(x / data.s, Math.max(-89.5, Math.min(89.5, y / data.s))); }
+        if (flat.length < 4) continue;
+        instances.push(new Cz.GeometryInstance({ geometry: new Cz.GroundPolylineGeometry({ positions: Cz.Cartesian3.fromDegreesArray(flat), width }), attributes: { color: attr }, id: ids?.[j] }));
+    }
+    return new Cz.GroundPolylinePrimitive({ geometryInstances: instances, appearance: new Cz.PolylineColorAppearance(), classificationType: Cz.ClassificationType.BOTH });
+}
+// Layer on: sea cables always, land routes (many, mostly local) only below CABLE_LAND_FAR camera height
+function showCables() {
+    const on = !!S.layers.cables;
+    if (cableSets[0]) cableSets[0].show = on;
+    if (cableSets[1]) cableSets[1].show = on && camHeight() < CABLE_LAND_FAR;
+}
+// Selected cable: every way with its name drawn thicker on top; null removes it
+function highlightCable(r) {
+    if (cableHi) { viewer.scene.primitives.remove(cableHi); cableHi = null; }
+    if (!r) return;
+    const ways = [...store.cables.values()].filter(c => c.group === r.group);
+    // Same pick ids as the normal lines: hover and click keep working on the lit-up cable
+    cableHi = viewer.scene.primitives.add(cableLines({ s: r.s, l: ways.map(c => c.dl) }, Cz.Color.WHITE.withAlpha(0.95), 4.5, ways.map(c => ({ wv: { layer: 'cables', key: c.key } }))));
+}
 // Power plants (WRI Global Power Plant Database, tools/build-plants.mjs): colour per fuel, size per capacity; static, loaded once
 const FUEL_COLORS = { Solar: '#ffd23f', Wind: '#7fd8ff', Hydro: '#2f7bff', Nuclear: '#c86bff', Gas: '#ff9a2a', Coal: '#b07850', Oil: '#ff4b4b', Biomass: '#4cd964',
     Waste: '#9e9e9e', Geothermal: '#ff6fa8', Storage: '#00e5c0', 'Wave and Tidal': '#00bcd4', Cogeneration: '#cccccc', Petcoke: '#8d6e63', Other: '#cccccc' };
@@ -3154,6 +3287,7 @@ function select(layer, key, fly) {
     if (!r) return;
     clearSelection(false);
     selected = { layer, key }; trail = []; crumb(`select ${layer}:${key}`);
+    if (layer === 'cables') highlightCable(r);
     const moving = MOVERS.includes(layer) || ORBITERS.includes(layer);
     // Entity callbacks get this frame's clock time: same instant as dot, model and camera (else the ring is drawn metres off)
     const posFn = time => currentCartesian(time ? Cz.JulianDate.toDate(time).getTime() : undefined);
@@ -3170,7 +3304,7 @@ function select(layer, key, fly) {
     if (layer === 'satellites') { drawOrbit(r); lastOrbit = Date.now(); }
     const zoom = S.zoom[layer] === true;
     if (moving) { if (zoom) { if (ORBITERS.includes(layer)) startOrbTrack(r); else viewer.trackedEntity = trackEntity; } }
-    else if (fly && zoom) flyTo(r.lon, r.lat, layer === 'cameras' ? 1500 : layer === 'museums' ? 3000 : layer === 'airports' ? 12000 : layer === 'radio' ? 150000 : 400000);
+    else if (fly && zoom) flyTo(r.lon, r.lat, layer === 'cameras' ? 1500 : layer === 'museums' ? 3000 : layer === 'airports' ? 12000 : layer === 'radio' ? 150000 : layer === 'cables' ? 2500000 : 400000);
     if (layer === 'radio' && radioCurrent !== key) radioPlay(key, false);
     if (AIR_DELAY[layer]) startLive(layer, key);
     pushInfo();
@@ -3315,6 +3449,7 @@ export function clearSelection(notifyUi = true) {
     if (trackEntity) viewer.entities.remove(trackEntity);
     hideOrbit();
     hideRoute();
+    highlightCable(null);
     trackEntity = null; selected = null; trail = []; cityPick = null;
     stopLive();
     setStreamMode(false);
@@ -4032,6 +4167,8 @@ function updateAirTrails(now) {
 // ---------- loop ----------
 function tick() {
     const now = Date.now();
+    ghBudget = GH_PER_TICK; // ground height samples until the next tick
+    if (cableSets.length) showCables(); // land routes follow the camera height
     for (const l of MOVERS) {
         if (!S.layers[l]) continue;
         for (const r of store[l].values()) {
@@ -4255,6 +4392,7 @@ function drawDetect() {
         if (!S.layers[l]) continue;
         for (const r of store[l].values()) {
             if (museumsFar && l === 'museums' && !r.top) continue; // hidden by distance
+            if (l === 'cables' && !r.det) continue; // one label per named cable
             if (r.listOk === false) continue; // filtered out in its panel
             const p = r.bb ? r.bb.position : r.pos;
             if (!p || !occ.isPointVisible(p)) continue;

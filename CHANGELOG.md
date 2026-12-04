@@ -2,6 +2,49 @@
 
 All notable changes to WorldView. Versions follow `<Version>` in `WorldView/WorldView.csproj`.
 
+## [1.0.261] - 2026-12-04
+### Added
+- Hover light: the object near the mouse lights up so you know what a click selects. A cable with all its parts in translucent white, a dot 1.8× and an icon 1.5× larger. The cable tooltip stays above the side panel.
+
+## [1.0.260] - 2026-12-04
+### Fixed
+- Google 3D: hovering and clicking a cable picked the 3D tiles it is draped on, so cables could not be selected. When the pick finds no object there, it now also looks under the tiles (up to 4 layers deep).
+
+## [1.0.259] - 2026-12-04
+### Changed
+- Hover and click react near an object: 25 px pick window, the object nearest the mouse wins (was 9 px). Cable lines thicker: sea 2.5 px, land 1.8 px, the selected cable 4.5 px.
+
+## [1.0.258] - 2026-12-04
+### Changed
+- Communication cables: segments of one system count as one cable ("Atlantic Crossing 1 (AC1) Seg.A", "…Seg. C" and "Atlantic Crossing 1" light up together, facts and total length over all of them; segment suffixes and a trailing abbreviation in brackets are ignored).
+- Hover and click pick in a 9 px window (was Cesium's 3 px): the thin cable lines are easier to hit. The lit-up selected cable keeps its tooltip and click.
+
+## [1.0.257] - 2026-12-04
+### Added
+- Communication cables: hovering shows a tooltip with name, kind and operator. The info box shows every fact OpenStreetMap has for the cable, merged over all its parts: kind with underground/overhead, operator, owner, medium (fibre optic/copper), capacity, number of cables, reference, in service since, total length (with the number of parts), description, website and the OSM link; Wikipedia summary and photo when the cable has an English wikipedia or a wikidata tag.
+
+## Fetcher 1.29.1 - 2026-12-04
+### Added
+- `cables.json`: extra OSM tags per way as element 6 (owner, telecom:medium, capacity, cables, ref, location, start_date, website, wikipedia, wikidata, description, sea-chart category); a file without them is fetched again at once.
+
+## [1.0.256] - 2026-12-04
+### Fixed
+- Communication cables with Google 3D: lines at height 0 sank under the 3D tiles' sea surface, so pieces started anywhere and changed with every zoom step. Cables are now draped on the surface (ground polylines on the globe and the 3D tiles), as great-circle segments; iOS keeps plain lines. Land routes are shown or hidden by camera height every tick.
+
+## [1.0.255] - 2026-12-04
+### Fixed
+- Google 3D: zooming had become slow (since 1.0.246). The ground height under aircraft was sampled for every low aircraft worldwide, and a miss (tile not loaded) was retried every 250 ms tick. Now only below 150 km camera height, at most 20 samples per tick, and a miss also waits 5 s.
+
+## [1.0.254] - 2026-12-04
+### Added
+- Data layer "Communication cables": cables from OpenStreetMap (fetcher `cables.json`). Sea cables in teal, land routes in green (land only below 3,000 km camera distance: there are many, mostly local). Click a cable: all ways with the same name light up; info box with kind, operator, length and a link to the way on OpenStreetMap. One detection label per named cable.
+
+## Fetcher 1.29.0 - 2026-12-04
+### Added
+- `cables.js`: communication cables from OpenStreetMap via Overpass (`communication=line`, `telecom=line`, sea-chart cables for fibre/telephone; ways also tagged as power lines skipped), worldwide in 60° boxes, simplified to ≈ 500 m, written as `cables.json` monthly. Fewer than 200 lines keeps the old file; a failed run waits a day.
+### Changed
+- Overpass access (mirror failover, back-off, splitting too-heavy boxes) moved from `museums.js` to the shared `overpass.js`.
+
 ## [1.0.253] - 2026-11-08
 ### Changed
 - Provinces/states and Cities no longer depend on Borders: their buttons are always in the Display section next to Borders, and they show on their own (also at start-up). Coastlines and sea borders still sit under Borders. Safe mode after a crash turns provinces and cities off too.

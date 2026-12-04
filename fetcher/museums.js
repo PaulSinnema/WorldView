@@ -3,14 +3,12 @@
 // Boxes are fetched one at a time (nearest to UTC+1 first); server.js writes each box's 5° tiles right away
 import { loadCountries, countryOf } from './countries.js';
 import { loadPlaces, placeOf } from './places.js';
+import { collect } from './overpass.js';
 
-const MIRRORS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const UA = 'WorldView-fetcher/1.0 (+https://flights.sinnema.ch)';
 export const TILE = 5, BOX = 30;
 const TOP = 6000;
 const TYPES = ['art', 'history', 'local', 'science', 'technology', 'natural_history', 'military', 'transport', 'railway', 'open_air', 'archaeological', 'other'];
 const r4 = v => Math.round(v * 1e4) / 1e4;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = m => console.log(new Date().toISOString(), m);
 
 // All 30° boxes as [south, west], nearest to UTC+1 (Central Europe, 50°N 15°E) first
@@ -28,47 +26,11 @@ export function tileInBox(k, s, w) {
     return x >= w / TILE && x < (w + BOX) / TILE && y >= s / TILE && y < (s + BOX) / TILE;
 }
 
-// One box; null = too big (timeout/size), caller splits it
-let mirror = 0, failures = 0;
-async function query(s, w, n, e) {
-    const q = `[out:json][timeout:120];nwr["tourism"="museum"](${s},${w},${n},${e});out center tags;`;
-    for (let attempt = 0; attempt < 9; attempt++) {
-        // After each round past all servers: back off (30 s, 60 s)
-        if (attempt && attempt % MIRRORS.length === 0) await sleep(30000 * attempt / MIRRORS.length);
-        const url = MIRRORS[mirror % MIRRORS.length], host = new URL(url).host;
-        let r, j;
-        try {
-            r = await fetch(url, { method: 'POST', headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q), signal: AbortSignal.timeout(180000) });
-        } catch (err) { log(`museums: ${host} ${err.message} (${s},${w},${n},${e})`); mirror++; continue; } // network/timeout: next server
-        if (r.status === 504) { // query too heavy: caller splits
-            log(`museums: ${host} HTTP 504 (${s},${w},${n},${e}), splitting`);
-            mirror++;
-            if (++failures > 20) throw new Error('Overpass unavailable');
-            return null;
-        }
-        if (!r.ok) { log(`museums: ${host} HTTP ${r.status} (${s},${w},${n},${e})`); mirror++; continue; } // busy/overloaded: next server
-        try { j = await r.json(); } catch { mirror++; continue; } // HTML error page
-        if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark)) return null;
-        return j.elements || [];
-    }
-    throw new Error('all Overpass servers busy');
-}
-async function collect(s, w, n, e, depth = 0) {
-    const els = await query(s, w, n, e);
-    await sleep(2000);
-    if (els) return els;
-    if (depth >= 4) { log(`museums: ${s},${w},${n},${e} skipped (too dense)`); return []; }
-    const ms = (s + n) / 2, mw = (w + e) / 2, out = [];
-    for (const [a, b, c, d] of [[s, w, ms, mw], [s, mw, ms, e], [ms, w, n, mw], [ms, mw, n, e]]) out.push(...await collect(a, b, c, d, depth + 1));
-    return out;
-}
-
 // One 30° box → { tiles: Map key -> rows, count }; throws when Overpass fails
 export async function fetchBox(s, w) {
-    failures = 0;
     await loadCountries().catch(e => log(`museums: countries ${e.message}`)); // without: filled in later
     await loadPlaces().catch(e => log(`museums: places ${e.message}`));
-    const els = await collect(s, w, s + BOX, w + BOX);
+    const els = await collect((a, b, c, d) => `[out:json][timeout:120];nwr["tourism"="museum"](${a},${b},${c},${d});out center tags;`, s, w, s + BOX, w + BOX, 'museums');
     const seen = new Set(), tiles = new Map();
     let count = 0;
     for (const el of els) {

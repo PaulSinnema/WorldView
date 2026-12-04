@@ -17,12 +17,13 @@ import { makeHistory, trackHistory } from './history.js';
 import { BOXES, fetchBox, tileInBox, buildIndex, fillPlaces } from './museums.js';
 import { fetchEnergyYear } from './energy.js';
 import { fetchPlants } from './plants.js';
+import { fetchCables } from './cables.js';
 import { fetchAtcStreams } from './atcstreams.js';
 import { fetchAirports } from './airports.js';
 import { setAirports, trackLegs, saveLegs, loadLegs, legStats } from './legs.js';
 
 // Raise on every fetcher change (logged at start, served as /status.json)
-const VERSION = '1.28.0';
+const VERSION = '1.29.1';
 const env = process.env;
 const DATA = env.DATA_DIR || '/data';
 const TILE = 10;
@@ -275,6 +276,12 @@ function tick() {
     every('museums', 3600000, refreshMuseums); // hourly check; only due boxes are fetched
     every('energy', 86400000, () => refreshRare('energy-year.json', 365 * 86400000, fetchEnergyYear));
     every('plants', 86400000, () => refreshRare('plants.json', 365 * 86400000, fetchPlants));
+    // Communication cables (OSM via Overpass): monthly; a failure waits a day (≈ 18 heavy queries per try)
+    // A file without the extra tags (element 6, fetcher 1.29.1) is fetched again at once
+    every('cables', 86400000, async () => {
+        const old = await readJson('cables.json');
+        await refreshRare('cables.json', 30 * 86400000, fetchCables, !!old?.c?.length && old.c[0].length < 7).catch(e => log(`cables: ${e.message}`));
+    });
     // Monthly; at once when the file lacks the elevation (element 9, fetcher 1.25.0); legs need the list
     every('airports', 86400000, async () => {
         const old = await readJson('airports.json');

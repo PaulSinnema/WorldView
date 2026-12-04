@@ -189,6 +189,8 @@
 .legs-list .lg-other { white-space: nowrap; }
 .legs-list .lg-sub { padding: 4px 0 8px; }
 .legs-empty { display: block; padding: 4px 0; }
+/* Hover tooltip of a communication cable */
+.cable-tip { position: fixed; z-index: 60; display: none; pointer-events: none; max-width: 320px; padding: 4px 8px; background: var(--bg); border: 1px solid #2ee6c8; color: #e6fff0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .info.sub { left: calc(12px + var(--info-w) + 10px + env(safe-area-inset-left)); z-index: 21; } /* above the bottom dock */
         /* Bottom dock: museum + radio panels stacked, same width */
         .dock { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 20; width: min(600px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; }
